@@ -48,5 +48,5 @@ group :development, :test do
   gem "faker"
 
   # Common RSpec matchers for Rails models (validations, associations).
-  gem "shoulda-matchers", "~> 6.0"
+  gem "shoulda-matchers", "~> 7.0"
 end
