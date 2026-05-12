@@ -50,13 +50,111 @@ Health check: `GET /up` returns `200` if boot succeeded.
 
 ## Running the tests
 
+The suite is **RSpec + FactoryBot + Shoulda Matchers**. 79 examples covering:
+
+- **Models** (`spec/models/`) — validations, DB-level CHECK constraints, money-rails integration, email normalization, `authenticate_pin`.
+- **Services** (`spec/services/`) — JWT round-trip / expiry / tamper detection, authentication happy/sad paths, deposit atomicity, `lock!` invocation, rollback on DB error.
+- **Requests** (`spec/requests/api/v1/`) — end-to-end HTTP flow per endpoint, all four error categories (`401`, `422`, `500`, missing-token).
+
+### One-time setup
+
 ```bash
-bundle exec rspec          # full suite (79 examples)
-bundle exec rspec spec/requests   # request specs only
-bundle exec rspec spec/services   # service-object specs only
+bundle install
+bin/rails db:create db:migrate           # development DB
+RAILS_ENV=test bin/rails db:schema:load  # test DB (only the first time)
 ```
 
-The suite covers: model validations & DB-level guards, JWT round-trip & expiry, authentication happy/sad paths, deposit happy path + invalid amount + currency mismatch + auth failures + atomicity (rollback on DB error) + `lock!` invocation.
+### Common commands
+
+```bash
+# Full suite (progress-dot output by default).
+bundle exec rspec
+
+# A single directory.
+bundle exec rspec spec/models
+bundle exec rspec spec/services
+bundle exec rspec spec/requests
+
+# A single file.
+bundle exec rspec spec/requests/api/v1/deposits_spec.rb
+
+# A single example by description (substring match on `it "..."`).
+bundle exec rspec spec/requests/api/v1/deposits_spec.rb -e "credits the balance"
+
+# A single example by line number.
+bundle exec rspec spec/requests/api/v1/deposits_spec.rb:14
+
+# Verbose output with every example name printed.
+bundle exec rspec --format documentation
+
+# Stop at the first failure (handy when iterating).
+bundle exec rspec --fail-fast
+
+# Reproduce a flaky run with the same random ordering.
+bundle exec rspec --seed 12345
+```
+
+A green run prints:
+
+```
+...............................................................................
+
+Finished in 0.30 seconds (files took 0.4 seconds to load)
+79 examples, 0 failures
+```
+
+### Sanity check: intentionally fail a test
+
+If you want to confirm the suite is actually exercising your code (and not silently passing because something is wired wrong), introduce a deliberate bug:
+
+1. Open [app/models/user.rb](app/models/user.rb) and change the PIN length rule from `is: 4` to `is: 5`:
+
+   ```ruby
+   validates :pin,
+             length: { is: 5 },     # was: is: 4
+             format: { with: /\A\d{4}\z/, message: "must be 4 digits" },
+             if: -> { pin.present? }
+   ```
+
+2. Run just the User model spec:
+
+   ```bash
+   bundle exec rspec spec/models/user_spec.rb
+   ```
+
+3. Expected failure (truncated):
+
+   ```
+   Failures:
+
+     1) User validations accepts a valid 4-digit numeric PIN
+        Failure/Error: expect(build(:user, pin: "1234")).to be_valid
+
+          expected #<User ...> to be valid, but got errors:
+          Pin is the wrong length (should be 5 characters)
+        # ./spec/models/user_spec.rb:22
+
+   Finished in 0.04 seconds
+   17 examples, 1 failure
+   ```
+
+4. **Revert the change** before continuing:
+
+   ```bash
+   git checkout app/models/user.rb
+   bundle exec rspec spec/models/user_spec.rb    # back to green
+   ```
+
+The same approach works for any guarantee in the suite. A few other one-line edits worth trying:
+
+| Break this | …and this spec fails |
+| --- | --- |
+| Remove `@user.lock!` in [app/services/deposits/create.rb](app/services/deposits/create.rb) | `Deposits::Create … locks the user row to serialize concurrent deposits` |
+| Change the error message in `Authentication::Authenticate::GENERIC_ERROR` | `Authentication::Authenticate … uses the same error message for wrong-email and wrong-pin cases` |
+| Comment out `add_check_constraint :transactions, "amount_cents > 0"` in the migration and `db:rollback` + re-migrate | `Transaction DB-level guards rejects non-positive amounts via check constraint` |
+| Change `expires_in: DEFAULT_EXPIRY` to `1.year` in `JsonWebToken.encode` | `JsonWebToken … adds iat and exp claims automatically` |
+
+If any of those edits don't produce a failure, that's a real bug in the test suite — file it.
 
 ---
 
