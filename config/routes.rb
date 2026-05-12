@@ -5,7 +5,9 @@ Rails.application.routes.draw do
     namespace :v1 do
       post "login",   to: "sessions#create"
       get  "balance", to: "balances#show"
-      resources :deposits, only: :create
+      resources :deposits,    only: :create
+      resources :withdrawals, only: :create
+      resources :transfers,   only: :create
     end
   end
 end

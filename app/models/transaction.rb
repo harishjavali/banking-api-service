@@ -1,7 +1,12 @@
 class Transaction < ApplicationRecord
   belongs_to :user
 
-  enum :kind, { deposit: 0 }
+  enum :kind, {
+    deposit:      0,
+    withdrawal:   1,
+    transfer_out: 2,
+    transfer_in:  3
+  }
 
   monetize :amount_cents, with_model_currency: :amount_currency, allow_nil: false
 

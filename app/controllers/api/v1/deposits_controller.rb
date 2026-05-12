@@ -1,6 +1,8 @@
 module Api
   module V1
     class DepositsController < ApplicationController
+      include MoneyFormatting
+
       def create
         currency = params[:currency].to_s.upcase
 
@@ -41,30 +43,20 @@ module Api
       end
 
       def success_payload(result)
+        txn = result.transaction
         {
-          balance: {
-            amount:   format_money(result.user.balance_cents, result.user.balance_currency),
-            currency: result.user.balance_currency
-          },
+          balance: money_payload(result.user.balance_cents, result.user.balance_currency),
           transaction: {
-            id: result.transaction.id,
-            kind: result.transaction.kind,
+            id:   txn.id,
+            kind: txn.kind,
             amount: {
-              value:    format_money(result.transaction.amount_cents, result.transaction.amount_currency),
-              currency: result.transaction.amount_currency
+              value:    format_money(txn.amount_cents, txn.amount_currency),
+              currency: txn.amount_currency
             },
-            balance_after: {
-              amount:   format_money(result.transaction.balance_after_cents, result.transaction.amount_currency),
-              currency: result.transaction.amount_currency
-            },
-            created_at: result.transaction.created_at.iso8601
+            balance_after: money_payload(txn.balance_after_cents, txn.amount_currency),
+            created_at: txn.created_at.iso8601
           }
         }
-      end
-
-      def format_money(cents, currency)
-        money = Money.new(cents, currency)
-        sprintf("%.#{money.currency.exponent}f", money.to_d)
       end
     end
   end

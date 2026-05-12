@@ -7,6 +7,8 @@ A simplified banking REST API built with Rails 8 (API-only) and PostgreSQL. Thre
 | `POST` | `/api/v1/login` | Authenticate with email + PIN, receive a JWT |
 | `GET`  | `/api/v1/balance` | Get the authenticated user's balance |
 | `POST` | `/api/v1/deposits` | Deposit funds into the authenticated user's account |
+| `POST` | `/api/v1/withdrawals` | Withdraw funds from the authenticated user's account |
+| `POST` | `/api/v1/transfers` | Send money from the authenticated user's account to another user |
 
 Money is stored as integer cents with an explicit ISO 4217 currency on every row. Deposits are atomic and row-locked.
 
@@ -244,27 +246,113 @@ Error responses (`{ "error": "..." }`):
 | `422` | Non-positive amount, non-numeric amount, unknown currency, currency mismatch with account, missing `amount` or `currency` |
 | `500` | Unrecoverable DB error during the deposit transaction |
 
+### 4. Withdraw
+
+```bash
+curl -s -X POST "$BASE/withdrawals" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"amount":"30.00"}'
+```
+
+The currency is inferred from your account — no `currency` field is needed.
+
+Response on success:
+
+```json
+{
+  "balance": { "amount": "970.00", "currency": "USD" },
+  "transaction": {
+    "id": 2,
+    "kind": "withdrawal",
+    "amount": { "value": "30.00", "currency": "USD" },
+    "balance_after": { "amount": "970.00", "currency": "USD" },
+    "created_at": "2026-05-12T22:31:00Z"
+  }
+}
+```
+
+Error responses:
+
+| Status | When |
+| --- | --- |
+| `401` | Missing/invalid/expired JWT |
+| `422 "Insufficient balance"` | `amount > balance_cents` |
+| `422 "Amount must be a positive integer"` | Zero/negative amount |
+| `422 "Amount must be a numeric value"` | Non-numeric input |
+| `422 "amount is required"` | Missing `amount` |
+| `500` | DB error mid-transaction |
+
+### 5. Transfer
+
+```bash
+curl -s -X POST "$BASE/transfers" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"to_email":"bob@example.com","amount":"20.00"}'
+```
+
+The sender is **always the JWT holder**; this endpoint is push-only (no way to pull funds from another account). Both parties must currently be in the same currency (currency is inferred from the sender's account).
+
+Response on success:
+
+```json
+{
+  "balance": { "amount": "950.00", "currency": "USD" },
+  "transfer": {
+    "id": "3f9b1c2d-1234-4abc-9def-0123456789ab",
+    "amount": { "value": "20.00", "currency": "USD" },
+    "to": { "email": "bob@example.com" },
+    "transaction": {
+      "id": 3,
+      "kind": "transfer_out",
+      "balance_after": { "amount": "950.00", "currency": "USD" },
+      "created_at": "2026-05-12T22:32:00Z"
+    }
+  }
+}
+```
+
+Behind the scenes a `transfer_in` row is written on the recipient's ledger with the **same `transfer_group_id`** — the two rows are linked for audit/dispute flows. Find both legs with:
+
+```sql
+SELECT * FROM transactions WHERE transfer_group_id = '<uuid>';
+```
+
+Error responses:
+
+| Status | When |
+| --- | --- |
+| `401` | Missing/invalid/expired JWT |
+| `422 "Cannot transfer to that recipient"` | Recipient email not found OR self-transfer (generic to prevent enumeration) |
+| `422 "Currency mismatch: account is X, recipient is Y"` | Sender and recipient currencies differ |
+| `422 "Insufficient balance"` | Sender doesn't have enough |
+| `422 "Amount must be a positive integer"` | Zero/negative amount |
+| `422 "Amount must be a numeric value"` | Non-numeric input |
+| `422 "to_email and amount are required"` | Missing required fields |
+| `500` | DB error mid-transaction |
+
 ---
 
 ## Architecture overview
 
 ```
-HTTP --> Api::V1::SessionsController -> Authentication::Authenticate -> User
-                                       \--> JsonWebToken (HS256, 5-min exp)
+HTTP --> Api::V1::SessionsController    -> Authentication::Authenticate -> User
+                                          \--> JsonWebToken (HS256, 5-min exp)
 
-HTTP --> Api::V1::BalancesController  -> User (via current_user)
+HTTP --> Api::V1::BalancesController    -> User (via current_user)
 
-HTTP --> Api::V1::DepositsController  -> Deposits::Create -> ApplicationRecord.transaction
-                                                              \-- user.lock!
-                                                              \-- Transaction.create!
-                                                              \-- user.update!
+HTTP --> Api::V1::DepositsController    -> Deposits::Create    -> txn { user.lock!; +ledger row; +balance }
+HTTP --> Api::V1::WithdrawalsController -> Withdrawals::Create -> txn { user.lock!; check balance; -ledger row; -balance }
+HTTP --> Api::V1::TransfersController   -> Transfers::Create   -> txn { lock both users by id ASC; 2 ledger rows; both balances }
 ```
 
-- **Controllers** are skinny. They parse params, call a service object, and render JSON.
-- **Service objects** (`app/services/`) return a small `Result` struct (`success?`, `user`, `transaction`, `error`, `status`). No exceptions-as-control-flow for expected validation failures.
+- **Controllers** are skinny. They parse params, call a service object, and render JSON. `MoneyFormatting` concern shares the `format_money`/`money_payload` helpers across all five controllers.
+- **Service objects** (`app/services/`) return a small `Result` struct (`success?`, `user`/`sender`, `transaction`, `error`, `status`). Sentinel exceptions (`InsufficientBalance`) are used inside DB transactions for clean rollback on business-rule failures.
 - **Models** carry validations + monetize. DB-level check constraints back up the model validations (balance >= 0, amount > 0, currency length = 3).
 - **Money** is stored as `*_cents` BIGINT plus a separate `*_currency` ISO 4217 column. Formatting respects each currency's exponent (USD → 2 decimals, JPY → 0).
-- **Pessimistic locking** (`user.lock!`) is used inside the deposit transaction to serialize concurrent deposits to the same account.
+- **Pessimistic locking** (`user.lock!`) is used inside every money-moving transaction. Transfers lock both users in ascending `id` order to prevent deadlocks under concurrent cross-transfers.
+- **Push-only transfers**: the sender is always `current_user` (taken from the JWT). The request body has no `from_email` field, so the API cannot be used to pull / debit another user's account.
 
 ### Auth flow
 
@@ -298,7 +386,7 @@ Each user has a single account currency (Alice/Bob seed in USD). A deposit must 
 1. **One currency per user.** Mixing currencies in a single account requires an FX layer that's out of scope for a simplified system.
 2. **JWT access tokens are short-lived (5 minutes), no refresh endpoint.** The user re-logs in on expiry. For real cross-border traffic you'd add a refresh-token endpoint or longer access tokens.
 3. **PINs are 4-digit numeric strings.** Stored as bcrypt hashes via `has_secure_password :pin`. 4-digit PINs are weak against online brute force; in production you'd add rate limiting on `POST /login` (e.g., `rack-attack`).
-4. **No transfer/withdrawal endpoints.** The `Transaction` model is a deposits-only ledger today; adding withdrawals would be an additional `kind` plus the negative-amount handling and overdraft policy.
+4. **Withdrawals + transfers are implemented**, but: no overdraft policy (insufficient balance → 422), no transfer fees, no transfer memo field. Cross-currency transfers are rejected (no FX). Recipients are looked up by email; a generic "Cannot transfer to that recipient" error covers both not-found and self-transfer to prevent email enumeration.
 5. **No CORS.** Server is meant to be called server-to-server or from `curl`/Postman. Add `rack-cors` if a browser frontend is needed.
 6. **Audit trail is via the `transactions` table.** Each deposit writes one row including `balance_after_cents`, so we can reconstruct point-in-time balance for any past deposit.
 7. **`User#balance_cents` is stored AND a per-row `balance_after_cents` snapshot is written.** Both are updated inside the same locked transaction, so they cannot diverge. We pay one extra column write for O(1) balance reads + full audit; worth it for banking.
@@ -321,7 +409,11 @@ app/
       balances_controller.rb
       deposits_controller.rb
       sessions_controller.rb
+      withdrawals_controller.rb
+      transfers_controller.rb
     application_controller.rb
+    concerns/
+      money_formatting.rb
   models/
     user.rb
     transaction.rb
@@ -329,6 +421,10 @@ app/
     authentication/
       authenticate.rb
     deposits/
+      create.rb
+    withdrawals/
+      create.rb
+    transfers/
       create.rb
     json_web_token.rb
 config/
@@ -338,6 +434,7 @@ db/
   migrate/
     *_create_users.rb
     *_create_transactions.rb
+    *_add_transfer_support_to_transactions.rb
   seeds.rb
 spec/
   factories/

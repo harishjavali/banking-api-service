@@ -41,6 +41,7 @@
 .byebug_history
 .irb_history
 .pry_history
+domain_context.md
 
 # macOS Finder metadata.
 .DS_Store

@@ -1,6 +1,8 @@
 module Api
   module V1
     class SessionsController < ApplicationController
+      include MoneyFormatting
+
       skip_before_action :authenticate_user!, only: :create
 
       def create
@@ -24,18 +26,10 @@ module Api
 
       def user_payload(user)
         {
-          id:    user.id,
-          email: user.email,
-          balance: {
-            amount:   format_money(user.balance_cents, user.balance_currency),
-            currency: user.balance_currency
-          }
+          id:      user.id,
+          email:   user.email,
+          balance: money_payload(user.balance_cents, user.balance_currency)
         }
-      end
-
-      def format_money(cents, currency)
-        money = Money.new(cents, currency)
-        sprintf("%.#{money.currency.exponent}f", money.to_d)
       end
     end
   end
