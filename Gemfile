@@ -15,7 +15,7 @@ gem "jwt", "~> 2.8"
 
 # Currency handling using minor-unit integers (cents); ISO 4217 aware so
 # zero-decimal currencies like JPY work without special-casing.
-gem "money-rails", "~> 1.15"
+gem "money-rails", "~> 3.0"
 
 # Windows lacks zoneinfo files; ship tzinfo-data there and on JRuby.
 # NB: avoid Bundler 2.6's :windows shorthand so this Gemfile parses on older
