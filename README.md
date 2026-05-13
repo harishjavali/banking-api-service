@@ -33,14 +33,19 @@ bundle install
 bin/rails db:create db:migrate db:seed
 ```
 
-Seeds insert two users idempotently:
+Seeds insert seven users idempotently — five USD accounts and two INR accounts, chosen to demo every error path in the API surface:
 
-| Email | PIN | Starting balance |
-| --- | --- | --- |
-| `alice@example.com` | `1234` | $1,000.00 USD |
-| `bob@example.com`   | `5678` | $500.00 USD |
+| Email | PIN | Starting balance | Demo role |
+| --- | --- | --- | --- |
+| `alice@example.com`   | `1234` | $1,000.00 USD   | Primary happy-path user |
+| `bob@example.com`     | `5678` | $500.00 USD     | Transfer recipient |
+| `charlie@example.com` | `1111` | $750.00 USD     | Mid-balance USD user |
+| `dave@example.com`    | `2222` | $0.00 USD       | Triggers `422 Insufficient balance` |
+| `erin@example.com`    | `3333` | $10,000.00 USD  | Big sender for larger transfers |
+| `raj@example.com`     | `4444` | ₹50,000.00 INR  | Triggers `422 Currency mismatch` when a USD user transfers to him |
+| `priya@example.com`   | `6666` | ₹100,000.00 INR | Lets you demo a successful INR → INR transfer |
 
-Re-running `db:seed` is safe — existing users are left untouched (balances are never reset on re-seed).
+Re-running `db:seed` is safe — existing users are left untouched (balances are never reset on re-seed). `balance_cents` in `db/seeds.rb` is the **subunit** of each currency per ISO 4217 (cents for USD, paise for INR), not literal US cents.
 
 ## Running the server
 
@@ -377,7 +382,7 @@ bin/rails credentials:edit
 
 ### Single-currency policy (cross-border note)
 
-Each user has a single account currency (Alice/Bob seed in USD). A deposit must match the account currency, otherwise `422` with `"Currency mismatch: account is USD, deposit was EUR"`. This avoids implicit FX conversion in v1. Multi-currency wallets are a clean future extension — the schema already carries currency on every transaction row, so introducing a `Wallet` table later is additive, not a rewrite.
+Each user has a single account currency (USD for Alice/Bob/Charlie/Dave/Erin, INR for Raj/Priya). A deposit must match the account currency, otherwise `422` with `"Currency mismatch: account is USD, deposit was EUR"`. Transfers between accounts of different currencies are rejected with `422 "Currency mismatch: account is USD, recipient is INR"` — no implicit FX conversion in v1. Multi-currency wallets are a clean future extension; the schema already carries currency on every transaction row, so introducing a `Wallet` table later is additive, not a rewrite.
 
 ---
 
