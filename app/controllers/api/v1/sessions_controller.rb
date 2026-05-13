@@ -1,8 +1,6 @@
 module Api
   module V1
     class SessionsController < ApplicationController
-      include MoneyFormatting
-
       skip_before_action :authenticate_user!, only: :create
 
       def create

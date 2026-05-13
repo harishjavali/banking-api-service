@@ -188,11 +188,12 @@ Successful response:
   "token": "eyJhbGciOi...",
   "user": {
     "id": 1,
-    "email": "alice@example.com",
-    "balance": { "amount": "1000.00", "currency": "USD" }
+    "email": "alice@example.com"
   }
 }
 ```
+
+`/login` intentionally returns identity only — no balance. Balance lives at `GET /api/v1/balance` (see next section). This keeps the auth boundary (`/login`) separate from the account-state resource (`/balance`) and avoids stale-cache issues when the client wants the current number after a deposit, withdrawal, or transfer.
 
 Wrong PIN or unknown email returns `401`:
 

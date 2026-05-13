@@ -13,7 +13,12 @@ RSpec.describe "POST /api/v1/login", type: :request do
         "id"      => user.id,
         "email"   => "alice@example.com"
       )
-      expect(json["user"]["balance"]).to eq("amount" => "1000.00", "currency" => "USD")
+      # Login intentionally does NOT return balance. Balance is a separate
+      # resource at GET /api/v1/balance. Locking the exact key set so that
+      # re-adding `balance` (or any other field) is a deliberate, test-failing
+      # decision rather than a silent contract change.
+      expect(json["user"]).not_to have_key("balance")
+      expect(json["user"].keys).to contain_exactly("id", "email")
     end
 
     it "returns a token that decodes back to the user id" do
