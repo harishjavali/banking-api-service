@@ -27,8 +27,7 @@ module Api
       def user_payload(user)
         {
           id:      user.id,
-          email:   user.email,
-          balance: money_payload(user.balance_cents, user.balance_currency)
+          email:   user.email
         }
       end
     end
