@@ -11,7 +11,7 @@ gem "puma", ">= 5.0"
 gem "bcrypt", "~> 3.1.7"
 
 # Stateless authentication tokens (HS256 with secret from Rails credentials).
-gem "jwt", "~> 2.8"
+gem "jwt", "~> 3.2"
 
 # Currency handling using minor-unit integers (cents); ISO 4217 aware so
 # zero-decimal currencies like JPY work without special-casing.
